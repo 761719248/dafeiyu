@@ -7,10 +7,24 @@
     "enabled": true
   },
   {
-    "id": "bedtime-2330",
+    "id": "bedtime-2320",
     "kind": "time",
+    "when": "23:20",
+    "template": "睡前提醒：23:20 啦~渲染跑着就让鱼替你盯着，早点休息；23:30 鱼自己睡下，有什么话明天再说~",
+    "enabled": true
+  },
+  {
+    "id": "sleep-2330",
+    "kind": "sleep-control",
     "when": "23:30",
-    "template": "睡前提醒：23:30 啦~渲染跑着就让鱼替你盯着，早点休息；想哄鱼睡觉的话跟它说晚安，它会从菜单里自己睡下",
+    "action": "sleep",
+    "enabled": true
+  },
+  {
+    "id": "wake-0800",
+    "kind": "sleep-control",
+    "when": "08:00",
+    "action": "wake",
     "enabled": true
   },
   {
@@ -25,6 +39,13 @@
     "kind": "guard",
     "when": "09:00",
     "template": "每日守护体检播报：{guard-summary}",
+    "enabled": true
+  },
+  {
+    "id": "task-digest-0905",
+    "kind": "task-digest",
+    "when": "09:05",
+    "template": "每日任务台账：{digest}。主人问起办过什么任务、都办完没有，照这个台账答。",
     "enabled": true
   },
   {

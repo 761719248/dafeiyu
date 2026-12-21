@@ -12,6 +12,10 @@
       interval=HH:mm-HH:mm/N   窗口内每 N 分钟一条；窗口开启首条即发（按间隔去重）
       guard=HH:mm              每日过点一条；子进程跑 dsh-pet-guard.ps1 -Check，
                                解析"汇总："行与退出码代入 template 的 {guard-summary}
+      sleep-control=HH:mm      每日过点；调 POST /sleep 或 /wake（?pet=main，带 token），
+                               action 字段取 sleep|wake；路由成功才记去重，不经记忆注入
+      task-digest=HH:mm        每日过点；生成任务台账（inbox 状态统计＋排队明细＋
+                               最近 5 条结果）代入 template 的 {digest}，照常注入记忆
     -Force：忽略到期判定注入全部 enabled 规则，但不回写 last（测试不占名额）。
     由 ensure-bridge.ps1 步4挂点每 5 分钟调用；写盘仅限 鱼体扩展\state\ 与 logs\。
     JSON 一律无 BOM UTF8（monitor.js 的 JSON.parse 怕 BOM）。
@@ -49,6 +53,65 @@ function Read-JsonFile {
     } catch { return $null }
 }
 
+function Invoke-SleepRoute {
+    param([string]$Action)
+    $rt = Read-JsonFile 'E:\dsh-home\.dsh\profiles\web\node_modules\dsh-pet\data\standalone-runtime.json'
+    if ($null -eq $rt -or -not $rt.token) {
+        Write-RemLog 'WARN 读不到 token（鱼没跑？），sleep-control 本轮不记去重'
+        return $false
+    }
+    $route = 'http://127.0.0.1:3080/dsh-pet-7340/' + $Action + '?pet=main'
+    try {
+        $resp = Invoke-RestMethod -Method Post -Uri $route -Headers @{ 'x-dsh-pet-token' = [string]$rt.token } -TimeoutSec 10
+        if ($resp -and $resp.ok -eq $true) {
+            Write-RemLog ('sleep-control ' + $Action + ' 成功：sleeping=' + $resp.sleeping + ' changed=' + $resp.changed)
+            return $true
+        }
+        Write-RemLog ('WARN sleep-control ' + $Action + ' 应答非 ok：' + ($resp | ConvertTo-Json -Compress -Depth 3))
+        return $false
+    } catch {
+        Write-RemLog ('WARN sleep-control ' + $Action + ' 失败：' + $_.Exception.Message)
+        return $false
+    }
+}
+
+function Get-TaskDigest {
+    $sb = New-Object System.Text.StringBuilder
+    try {
+        $inbox = Read-JsonFile 'E:\dsh-home\.dsh\dsh-pet\bridge\task-inbox.json'
+        $tasks = @()
+        if ($inbox -and $inbox.tasks) { $tasks = @($inbox.tasks) }
+        $done    = @($tasks | Where-Object { $_.status -eq 'done' }).Count
+        $pending = @($tasks | Where-Object { $_.status -eq 'pending' })
+        $other   = $tasks.Count - $done - $pending.Count
+        [void]$sb.AppendLine('任务台账（截至 ' + (Get-Date -Format 'MM-dd HH:mm') + '）：共 ' + $tasks.Count + ' 条，完成 ' + $done + '，排队 ' + $pending.Count + '，其他 ' + $other + '。')
+        if ($pending.Count -gt 0) {
+            [void]$sb.AppendLine('排队中：')
+            foreach ($t in $pending) {
+                [void]$sb.AppendLine('- ' + $t.id + '：' + (([string]$t.description) -replace '\s+', ' '))
+            }
+        }
+        $reported = @()
+        $logPath = 'E:\dsh-home\.dsh\dsh-pet\bridge\task-log.jsonl'
+        if (Test-Path -LiteralPath $logPath) {
+            foreach ($l in @(Get-Content -LiteralPath $logPath -Encoding UTF8)) {
+                if (-not $l.Trim()) { continue }
+                try { $e = $l | ConvertFrom-Json; if ($e.type -eq 'result-reported') { $reported += $e } } catch {}
+            }
+        }
+        $recent = @($reported | Select-Object -Last 5)
+        if ($recent.Count -gt 0) {
+            [void]$sb.AppendLine('最近完成回报：')
+            foreach ($e in $recent) {
+                $r = ([string]$e.result -replace '\s+', ' ')
+                if ($r.Length -gt 60) { $r = $r.Substring(0, 60) + '…' }
+                [void]$sb.AppendLine('- ' + $e.taskId + '：' + $r)
+            }
+        }
+    } catch { [void]$sb.AppendLine('任务台账生成异常：' + $_.Exception.Message) }
+    return $sb.ToString().Trim()
+}
+
 # 1) 读规则
 if (-not (Test-Path -LiteralPath $RulesFile)) {
     Write-RemLog 'WARN reminders.json 不存在，跳过本轮'
@@ -73,8 +136,12 @@ $fired = @()
 foreach ($rule in $rules) {
     if ($null -eq $rule) { continue }
     if ($rule.enabled -eq $false) { continue }
-    if (-not $rule.id -or -not $rule.kind -or -not $rule.when -or -not $rule.template) {
+    if (-not $rule.id -or -not $rule.kind -or -not $rule.when) {
         Write-RemLog ('WARN 规则字段不全，跳过：' + ($rule | ConvertTo-Json -Compress -Depth 3))
+        continue
+    }
+    if (-not $rule.template -and ([string]$rule.kind -ne 'sleep-control')) {
+        Write-RemLog ('WARN 规则缺 template，跳过：' + ($rule | ConvertTo-Json -Compress -Depth 3))
         continue
     }
     $id   = [string]$rule.id
@@ -121,6 +188,18 @@ foreach ($rule in $rules) {
                 if ($now -ge $target -and $lastDate -ne $today) { $due = $true }
             } catch { Write-RemLog ('WARN guard 规则 ' + $id + ' when 非法：' + $when) }
         }
+        'sleep-control' {
+            try {
+                $target = $now.Date.Add([timespan]::Parse($when))
+                if ($now -ge $target -and $lastDate -ne $today) { $due = $true }
+            } catch { Write-RemLog ('WARN sleep-control 规则 ' + $id + ' when 非法：' + $when) }
+        }
+        'task-digest' {
+            try {
+                $target = $now.Date.Add([timespan]::Parse($when))
+                if ($now -ge $target -and $lastDate -ne $today) { $due = $true }
+            } catch { Write-RemLog ('WARN task-digest 规则 ' + $id + ' when 非法：' + $when) }
+        }
         default {
             Write-RemLog ('WARN 未知 kind：' + $kind + '（规则 ' + $id + '）')
         }
@@ -130,6 +209,7 @@ foreach ($rule in $rules) {
     if (-not $due) { continue }
 
     $text = [string]$rule.template
+    $inject = $true    # 每轮重置：PS 变量跨 foreach 迭代存活，sleep-control 置过 $false 会残留
     if ($kind -eq 'guard') {
         $summaryText = ''
         $guardCode = -1
@@ -144,14 +224,32 @@ foreach ($rule in $rules) {
         }
         $text = $text.Replace('{guard-summary}', ($summaryText + ' exit=' + $guardCode))
     }
+    if ($kind -eq 'sleep-control') {
+        $action = ''
+        if ($rule.action) { $action = ([string]$rule.action).Trim().ToLower() }
+        if ($action -ne 'sleep' -and $action -ne 'wake') {
+            Write-RemLog ('WARN sleep-control 规则 ' + $id + ' action 应为 sleep|wake，实际：' + $action)
+            continue
+        }
+        if (-not (Invoke-SleepRoute $action)) { continue }   # 路由失败不记去重，下轮重试
+        $inject = $false                                       # 睡/醒路由自带气泡，不进记忆
+        $text = 'sleep-control ' + $action + ' 已执行'
+    }
+    if ($kind -eq 'task-digest') {
+        $text = $text.Replace('{digest}', (Get-TaskDigest))
+    }
 
-    $fired += [PSCustomObject]@{ id = $id; text = $text; ts = $nowMs; date = $today }
+    $fired += [PSCustomObject]@{ id = $id; text = $text; ts = $nowMs; date = $today; inject = $inject }
 }
 
 if ($fired.Count -eq 0) { exit 0 }
 
-# 3) 逐条注入（bridge result 通道）
+# 3) 逐条注入（bridge result 通道；sleep-control 已走路由，只记日志）
 foreach ($f in $fired) {
+    if ($f.inject -eq $false) {
+        Write-RemLog ('已执行 ' + $f.id + ' | ' + $f.text)
+        continue
+    }
     $taskId = 'reminder-' + $f.id + '-' + $f.ts
     $out = @()
     $code = -1
