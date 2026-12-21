@@ -9,6 +9,7 @@
         b. 当日备份：以 桌宠记忆备份\<yyyy-MM-dd> 目录存在为准（E 盘侧与文档侧双查；04:00 前跑属正常等待，报 WARN 不报 FAIL）
         c. node 路径：校验启动脚本写死的 workbuddy node 22.23.4-6 路径
         d. 只读报告项：tmp\ 体积（只报不清）、桥接状态（进程 + inbox/outbox 陈旧情况，只报不清）
+        e. AI 代理可达性：TCP 探测 100.108.35.88:8081（3 秒超时），不可达报 WARN（聊天与碎碎念可能失效，查 Tailscale 内网）
       -Backup：调用既有 backup-pet-memory.ps1 一键手动备份，并复核当日目录落点。
       -CleanupTmp：清理 tmp\ 下超过 -KeepDays 天（默认 7）的旧项目；先列出将删内容再删，占用中的自动跳过。
       -Restart：一键重启桌宠（停旧实例与 helper → 经启动脚本拉起 → 等新实例就绪 → 报告新旧 pid）。
@@ -297,6 +298,27 @@ function Test-Bridge {
     }
 }
 
+function Test-AiProxy {
+    # §6.4 收尾（Codex）：AI 走 Tailscale 内网代理，不可达则聊天/碎碎念失效——只报 WARN 不判 FAIL
+    $ip = '100.108.35.88'
+    $port = 8081
+    $target = "$($ip):$($port)"
+    $client = New-Object System.Net.Sockets.TcpClient
+    try {
+        $iar = $client.BeginConnect($ip, $port, $null, $null)
+        $done = $iar.AsyncWaitHandle.WaitOne(3000)
+        if ($done -and $client.Connected) {
+            Report-Line 'OK' 'AI代理' "$target 可达（聊天链路正常）"
+        } else {
+            Report-Line 'WARN' 'AI代理' "$target 不可达——聊天与碎碎念可能失效，请查 Tailscale 内网"
+        }
+    } catch {
+        Report-Line 'WARN' 'AI代理' "$target 探测异常：$($_.Exception.Message)——请查 Tailscale"
+    } finally {
+        $client.Close()
+    }
+}
+
 # ========== 操作模式 ==========
 
 function Invoke-ManualBackup {
@@ -443,6 +465,7 @@ if ($runCheck) {
     Test-NodePath
     Test-TmpSize
     Test-Bridge
+    Test-AiProxy
 }
 
 if ($runBackup) {
