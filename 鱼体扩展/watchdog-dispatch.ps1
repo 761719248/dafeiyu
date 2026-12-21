@@ -7,6 +7,13 @@
          （默认 claude；描述前缀 [target:codex] 可改派 codex；每轮最多派 3 条。
          P5 起用 agent send：orchestration send 在计划任务裸上下文无发信人身份可用）
       2. 幂等：state\dispatched.json 登记已派任务；发送失败不登记，下轮重试
+      2a. 取消（Codex，2026-12-22）：描述以 取消任务: 开头→不派发；按文本中 task-id 片段
+          （task-数字，可带 -后缀）把目标标 done、resolution=用户取消；无片段或片段不存在则
+          取最近一条 pending（排除取消条目自身，id 数字后缀大者新）；取消条目自身也标 done。
+          取消不占每轮 3 条派发配额。
+      2b. 优先级（Codex，2026-12-22）：描述前缀 [P0:]/[P1:]（可先于或后于 [target:] 前缀，
+          循环剥离）——P0 排最前派发；P1 与无前缀同为默认级（裁決：P1 语义即普通级）；
+          同级按 inbox 原序（稳定排序）。派发文本剥掉优先级前缀。
       3. 对账：task-log.jsonl 已有 result-reported 而 inbox 仍 pending 的已派任务 → 标 done
          （派发前先预对账：task-log 已回报的 pending 任务不派新单，直接走对账标 done）
          （快速读改写，单次写回；monitor 只写 inbox 不改状态，故由看门狗闭环）
@@ -79,22 +86,75 @@ if (Test-Path -LiteralPath $TaskLog) {
         }
     } catch { Write-WdLog ('ERROR task-log 读取失败: ' + $_.Exception.Message) }
 }
-# ---- 1. 派发新 pending 任务 ----
-$pending = @($inbox.tasks | Where-Object { $_.status -eq 'pending' })
-$dispatched = 0
-foreach ($t in $pending) {
-    if ($dispatched -ge 3) { break }
-    $tid = [string]$t.id
-    if ($reg.ids.PSObject.Properties[$tid]) { continue }
-    if ($reportedIds -contains $tid) { continue }  # 已回报的留给对账段标 done，不重复派发
-    $desc = [string]$t.description
+# ---- 1a. 取消指令（描述以 取消任务: 开头）：不派发，标目标与本条 done ----
+$inboxChanged = $false
+$pendingAll = @($inbox.tasks | Where-Object { $_.status -eq 'pending' })
+$cancelItems = @($pendingAll | Where-Object { ([string]$_.description).Trim() -match '^取消任务\s*[:：]' })
+$dispatchQueue = @($pendingAll | Where-Object { ([string]$_.description).Trim() -notmatch '^取消任务\s*[:：]' })
+foreach ($t in $cancelItems) {
+    $cid = [string]$t.id
+    $cdesc = ([string]$t.description).Trim()
+    $m = [regex]::Match($cdesc, 'task-\d+(?:-[a-z0-9]+)?')
+    $target = $null
+    if ($m.Success) {
+        $hit = @($inbox.tasks | Where-Object { ([string]$_.id) -eq $m.Value -and $_.status -ne 'done' })
+        if ($hit.Count -gt 0) { $target = $hit[0] }
+    }
+    if (-not $target) {
+        # 无 id 片段或片段不存在：取最近一条 pending（$dispatchQueue 已排除取消条目自身）
+        if ($dispatchQueue.Count -gt 0) {
+            $target = $dispatchQueue | Sort-Object { $mm = [regex]::Match([string]$_.id, '\d+'); if ($mm.Success) { [long]$mm.Value } else { 0 } } | Select-Object -Last 1
+        }
+    }
+    if ($target) {
+        $target.status = 'done'
+        $target | Add-Member -NotePropertyName 'resolution' -NotePropertyValue '用户取消' -Force
+        Write-WdLog ('CANCEL ' + [string]$target.id + ' <- ' + $cid)
+    } else {
+        Write-WdLog ('WARN CANCEL 目标未找到（id 片段缺失或不存在） <- ' + $cid)
+    }
+    $t.status = 'done'
+    $t | Add-Member -NotePropertyName 'resolution' -NotePropertyValue ('取消指令已处理：' + $(if ($target) { [string]$target.id } else { '目标未找到' })) -Force
+    $inboxChanged = $true
+}
+
+# ---- 1b. 优先级与目标前缀剥离（P0=0 先派；P1 与无前缀=1 默认级；稳定排序） ----
+$dispatchable = @()
+foreach ($t in $dispatchQueue) {
+    if ($t.status -ne 'pending') { continue }  # 1a 取消段可能刚把它标 done（快照复查）
+    $tid0 = [string]$t.id
+    if ($reg.ids.PSObject.Properties[$tid0]) { continue }
+    if ($reportedIds -contains $tid0) { continue }  # 已回报的留给对账段标 done，不重复派发
+    $d0 = ([string]$t.description).Trim()
+    $rank = 1
     $targetRaw = $TargetClaudeRaw
     $toName = 'claude'
-    $cleanDesc = $desc
-    if ($desc -match '^\[target:(claude|codex)\]\s*') {
-        if ($Matches[1] -eq 'codex') { $targetRaw = $TargetCodexRaw; $toName = 'codex' }
-        $cleanDesc = ($desc -replace '^\[target:(claude|codex)\]\s*', '')
+    $clean0 = $d0
+    for ($k = 0; $k -lt 3; $k++) {
+        if ($clean0 -match '^\[(P0|P1):\]\s*') {
+            if ($Matches[1] -eq 'P0') { $rank = 0 }
+            $clean0 = ($clean0 -replace '^\[(P0|P1):\]\s*', '')
+            continue
+        }
+        if ($clean0 -match '^\[target:(claude|codex)\]\s*') {
+            if ($Matches[1] -eq 'codex') { $targetRaw = $TargetCodexRaw; $toName = 'codex' }
+            $clean0 = ($clean0 -replace '^\[target:(claude|codex)\]\s*', '')
+            continue
+        }
+        break
     }
+    $dispatchable += [pscustomobject]@{ Task = $t; Rank = $rank; Idx = $dispatchable.Count; Clean = $clean0; TRaw = $targetRaw; TName = $toName }
+}
+
+# ---- 1c. 派发（每轮最多 3 条，P0 先） ----
+$dispatched = 0
+foreach ($item in (@($dispatchable) | Sort-Object Rank, Idx)) {
+    if ($dispatched -ge 3) { break }
+    $t = $item.Task
+    $tid = [string]$t.id
+    $cleanDesc = $item.Clean
+    $targetRaw = $item.TRaw
+    $toName = $item.TName
     $body = @"
 ──── 桥接任务派发（agent-send 通道）────
 task-id=$tid
@@ -105,8 +165,7 @@ $NodeExe "$BridgeServerJs" result $tid "<结果摘要>"
 若任务需要用户决策，用 orca agent send $TargetCodexRaw 回复派发方（Codex）说明情况，或直接在会话里问用户；不要替用户编造结果。
 "@
     $out = ''
-    # P5 修复：orchestration send 在计划任务裸上下文没有发信人身份可推断
-    # （chat 身份只由自带环境提供，--from 命名 chat 被拒：session_caller_chat_not_declarable），
+    # P5 修复：orchestration send 在计划任务裸上下文没有发信人身份可推断，
     # 改用 agent send 直发聊天——实测裸上下文可用（ok:true accepted）。
     try { $out = (& $OrcaExe agent send $targetRaw $body --json 2>&1 | Out-String) }
     catch { $out = $_.Exception.Message }
@@ -122,10 +181,8 @@ $NodeExe "$BridgeServerJs" result $tid "<结果摘要>"
         Write-WdLog ('ERROR 发送失败（下轮重试） ' + $tid + ' :: ' + $flat)
     }
 }
-
 # ---- 2. 对账：result 已回报但 inbox 仍 pending ----
-# (reportedIds 已在段0算好)
-$inboxChanged = $false
+# (reportedIds 已在段0算好；$inboxChanged 已在 1a 取消段声明)
 foreach ($t in @($inbox.tasks)) {
     if ($t.status -ne 'pending') { continue }
     $tid = [string]$t.id
