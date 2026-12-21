@@ -1,0 +1,37 @@
+[
+  {
+    "id": "birthday-master",
+    "kind": "birthday",
+    "when": "08-11",
+    "template": "生日提醒：今天是8月11日，主人的生日！草莓蛋糕该备上了~",
+    "enabled": true
+  },
+  {
+    "id": "bedtime-2330",
+    "kind": "time",
+    "when": "23:30",
+    "template": "睡前提醒：23:30 啦~渲染跑着就让鱼替你盯着，早点休息；想哄鱼睡觉的话跟它说晚安，它会从菜单里自己睡下",
+    "enabled": true
+  },
+  {
+    "id": "sedentary-90",
+    "kind": "interval",
+    "when": "09:00-21:00/90",
+    "template": "久坐提醒：站起来伸个懒腰、喝口水、让眼睛歇会儿~",
+    "enabled": true
+  },
+  {
+    "id": "guard-daily-0900",
+    "kind": "guard",
+    "when": "09:00",
+    "template": "每日守护体检播报：{guard-summary}",
+    "enabled": true
+  },
+  {
+    "id": "eval-selftest",
+    "kind": "time",
+    "when": "00:01",
+    "template": "自检提醒：评估器 time 路径与回写验证（临时规则，测试后停用）",
+    "enabled": false
+  }
+]

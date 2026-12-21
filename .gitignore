@@ -1,0 +1,12 @@
+# 大数据与易变目录不入版本库
+.dsh/
+tmp/
+截图/
+桌宠素材/
+桌宠记忆备份/
+electron-cache/
+corepack/
+鱼体扩展/logs/
+鱼体扩展/state/
+鱼体扩展/备份/
+*.log
