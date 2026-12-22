@@ -1,5 +1,12 @@
 # 大数据与易变目录不入版本库
-.dsh/
+# .dsh 整体忽略，但桥接代码两件套窄例外入仓（裁決 Codex 2026-12-23：桥接代码此前既无版本控制也不在周备内，双缺口）
+.dsh/*
+!.dsh/dsh-pet/
+.dsh/dsh-pet/*
+!.dsh/dsh-pet/bridge/
+.dsh/dsh-pet/bridge/*
+!.dsh/dsh-pet/bridge/monitor.js
+!.dsh/dsh-pet/bridge/bridge-server.js
 tmp/
 截图/
 桌宠素材/
