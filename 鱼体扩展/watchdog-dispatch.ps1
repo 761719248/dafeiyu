@@ -7,7 +7,7 @@
          （默认 claude；描述前缀 [target:codex] 可改派 codex；每轮最多派 3 条。
          P5 起用 agent send：orchestration send 在计划任务裸上下文无发信人身份可用）
       2. 幂等：state\dispatched.json 登记已派任务；发送失败不登记，下轮重试
-      2a. 取消（Codex，2026-12-22）：描述以 取消任务: 开头→不派发；按文本中 task-id 片段
+      2a. 取消（Codex，2026-12-22；12-23 放宽）：描述以 取消任务 加冒号或空白开头→不派发；按文本中 task-id 片段
           （task-数字，可带 -后缀）把目标标 done、resolution=用户取消；无片段或片段不存在则
           取最近一条 pending（排除取消条目自身，id 数字后缀大者新）；取消条目自身也标 done。
           取消不占每轮 3 条派发配额。
@@ -89,8 +89,8 @@ if (Test-Path -LiteralPath $TaskLog) {
 # ---- 1a. 取消指令（描述以 取消任务: 开头）：不派发，标目标与本条 done ----
 $inboxChanged = $false
 $pendingAll = @($inbox.tasks | Where-Object { $_.status -eq 'pending' })
-$cancelItems = @($pendingAll | Where-Object { ([string]$_.description).Trim() -match '^取消任务\s*[:：]' })
-$dispatchQueue = @($pendingAll | Where-Object { ([string]$_.description).Trim() -notmatch '^取消任务\s*[:：]' })
+$cancelItems = @($pendingAll | Where-Object { ([string]$_.description).Trim() -match '^取消任务(\s*[:：]|\s)' })
+$dispatchQueue = @($pendingAll | Where-Object { ([string]$_.description).Trim() -notmatch '^取消任务(\s*[:：]|\s)' })
 foreach ($t in $cancelItems) {
     $cid = [string]$t.id
     $cdesc = ([string]$t.description).Trim()
