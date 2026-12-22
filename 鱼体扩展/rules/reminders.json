@@ -28,6 +28,19 @@
     "enabled": true
   },
   {
+    "id": "holiday-0803",
+    "kind": "holiday",
+    "when": "08:03",
+    "enabled": true
+  },
+  {
+    "id": "weather-0805",
+    "kind": "weather",
+    "when": "08:05",
+    "template": "今日天气：{weather}，降雨概率 {rain-prob}{advice}",
+    "enabled": true
+  },
+  {
     "id": "sedentary-90",
     "kind": "interval",
     "when": "09:00-21:00/90",
@@ -46,6 +59,14 @@
     "kind": "task-digest",
     "when": "09:05",
     "template": "每日任务台账：{digest}。主人问起办过什么任务、都办完没有，照这个台账答。任务约定：主人说要取消某个任务，你就输出 [TASK:取消任务 任务id或描述]，看门狗会停派并结单；主人说急件加急，任务描述以 [P0:] 开头，看门狗优先派发。",
+    "enabled": true
+  },
+  {
+    "id": "weekly-digest-2000",
+    "kind": "weekly-digest",
+    "when": "20:00",
+    "day": 0,
+    "template": "每周周报：{digest}",
     "enabled": true
   },
   {
