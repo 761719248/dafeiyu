@@ -6,7 +6,9 @@
     由计划任务「大肥鱼周备」每周日 04:30 调用（在日备 04:00 之后）。
     把日备没覆盖的三组文件拷到 E:\dsh-home\桌宠记忆备份\周备\<yyyy-MM-dd>\：
       凭证\    .dsh\.credentials.yaml、.dsh\.anonymous-user-id
-      bridge\  task-inbox.json、task-outbox.json、task-log.jsonl、processed-tasks.json
+      bridge\  数据四件（task-inbox.json、task-outbox.json、task-log.jsonl、processed-tasks.json）
+               加桥接代码两件（monitor.js、bridge-server.js；Codex 裁決 e0236b8 配套，
+               git 与周备双覆盖桥接代码）
       鱼体扩展\ 根目录 *.ps1、rules\*、state\*（state 一并备以保证恢复后幂等；logs 不备）
     30 天保留：清理 周备\ 下超过 30 天的日期目录（与日备同口径；
     「周备」目录名非日期格式，日备脚本的清理循环天然跳过它，无冲突）。
@@ -44,7 +46,7 @@ if (-not (Copy-If (Join-Path $DshHome '.dsh\.anonymous-user-id') $credDst)) { Wr
 # ---- 组2：bridge 四件 ----
 $bridgeDst = Join-Path $Dst 'bridge'
 $bridgeSrc = Join-Path $DshHome '.dsh\dsh-pet\bridge'
-foreach ($f in @('task-inbox.json', 'task-outbox.json', 'task-log.jsonl', 'processed-tasks.json')) {
+foreach ($f in @('task-inbox.json', 'task-outbox.json', 'task-log.jsonl', 'processed-tasks.json', 'monitor.js', 'bridge-server.js')) {
     if (-not (Copy-If (Join-Path $bridgeSrc $f) $bridgeDst)) { Write-Output ('WARN 缺 bridge\' + $f); $fail = 1 }
 }
 
